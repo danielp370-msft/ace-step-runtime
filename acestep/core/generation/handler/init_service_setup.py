@@ -120,7 +120,7 @@ class InitServiceSetupMixin:
     ) -> Tuple[str, str]:
         """Initialize MLX DiT/VAE integrations and return status labels."""
         mlx_dit_status = "Disabled"
-        if use_mlx_dit and device in ("mps", "cpu"):
+        if use_mlx_dit and device == "mps":
             mlx_ok = self._init_mlx_dit(compile_model=mlx_compile_requested)
             if mlx_ok:
                 mlx_dit_status = (
@@ -130,18 +130,21 @@ class InitServiceSetupMixin:
                 )
             else:
                 mlx_dit_status = "Unavailable (PyTorch fallback)"
-        elif not use_mlx_dit:
-            mlx_dit_status = "Disabled by user"
+        else:
+            mlx_dit_status = "Disabled by user" if not use_mlx_dit else "Disabled for this device"
             self.mlx_decoder = None
             self.use_mlx_dit = False
 
         mlx_vae_status = "Disabled"
-        if device in ("mps", "cpu"):
+        if device == "mps":
             mlx_vae_ok = self._init_mlx_vae()
             mlx_vae_status = "Active (native MLX)" if mlx_vae_ok else "Unavailable (PyTorch fallback)"
         else:
             self.mlx_vae = None
             self.use_mlx_vae = False
+            self._mlx_compiled_decode = None
+            self._mlx_compiled_encode_sample = None
+            self._mlx_vae_dtype = None
 
         return mlx_dit_status, mlx_vae_status
 
@@ -177,4 +180,3 @@ class InitServiceSetupMixin:
         status_msg += f"MLX DiT: {mlx_dit_status}\n"
         status_msg += f"MLX VAE: {mlx_vae_status}"
         return status_msg
-

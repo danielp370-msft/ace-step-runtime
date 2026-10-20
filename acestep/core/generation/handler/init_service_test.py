@@ -358,9 +358,11 @@ class InitServiceMixinTests(unittest.TestCase):
             mlx_compile_requested=False,
         )
         self.assertEqual(dit_status, "Disabled by user")
-        self.assertIn("Unavailable", vae_status)
+        self.assertEqual(vae_status, "Disabled")
         self.assertIsNone(host.mlx_decoder)
         self.assertFalse(host.use_mlx_dit)
+        self.assertIsNone(host.mlx_vae)
+        self.assertFalse(host.use_mlx_vae)
 
     def test_initialize_service_returns_model_precheck_failure(self):
         """It returns precheck failures without continuing initialization work."""
