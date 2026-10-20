@@ -3651,7 +3651,7 @@ class LLMHandler:
                                 step_logits[:, _mlx_eos_id + 1:],
                             ], axis=1)
 
-                elif _cp_state == FSMState.COMPLETED:
+                elif _cp_state == FSMState.COMPLETED and generation_phase != "understand":
                     # No-op: COMPLETED state in codes/cot phase is passthrough
                     pass
 
