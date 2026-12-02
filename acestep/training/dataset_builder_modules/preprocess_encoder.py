@@ -1,5 +1,7 @@
 import torch
 
+from acestep.training.tensor_validation import finite_conditioning
+
 
 def run_encoder(
     model,
@@ -40,4 +42,4 @@ def run_encoder(
             refer_audio_order_mask=refer_audio_order_mask,
         )
 
-    return encoder_hidden_states, encoder_attention_mask
+    return finite_conditioning(encoder_hidden_states, encoder_attention_mask), encoder_attention_mask

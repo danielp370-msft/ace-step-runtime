@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import math
 import re
 import threading
 import time
@@ -83,6 +84,8 @@ def register_lora_training_start_route(
                 "is_training": True,
                 "should_stop": False,
                 "run_id": run_id,
+                "client_run_id": request.client_run_id,
+                "outcome": None,
                 "trainer": trainer,
                 "tensor_dir": request.tensor_dir,
                 "tensorboard_logdir": tensorboard_logdir,
@@ -115,13 +118,15 @@ def register_lora_training_start_route(
                     if training_state.get("run_id") != local_run_id:
                         break
                     training_state["current_step"] = step
-                    training_state["current_loss"] = loss
+                    training_state["current_loss"] = (
+                        float(loss) if loss is not None and math.isfinite(loss) else None
+                    )
                     training_state["status"] = status
                     text = str(status)
                     match = re.search(r"Epoch (\d+)/(\d+)", text)
                     if match:
                         training_state["current_epoch"] = int(match.group(1))
-                    if loss is not None and loss == loss and step > 0:
+                    if loss is not None and math.isfinite(loss) and step > 0:
                         history = training_state.get("loss_history", [])
                         history.append({"step": step, "loss": float(loss)})
                         training_state["loss_history"] = history[-1000:]
@@ -130,7 +135,6 @@ def register_lora_training_start_route(
             except Exception as exc:
                 training_state["error"] = str(exc)
             finally:
-                training_state["is_training"] = False
                 try:
                     if handler.model is not None and getattr(handler.model, "decoder", None) is not None:
                         handler.model.decoder = unwrap_module(handler.model.decoder)
@@ -138,13 +142,26 @@ def register_lora_training_start_route(
                 except Exception:
                     logger.exception("Failed to restore decoder wrapper state after training")
                 cm = training_state.pop("_component_manager", None)
-                if cm is not None:
-                    cm.restore()
+                try:
+                    if cm is not None:
+                        cm.restore()
+                except Exception as exc:
+                    training_state["error"] = f"Component restoration failed: {exc}"
+                finally:
+                    if training_state.get("should_stop"):
+                        training_state["outcome"] = "stopped"
+                    elif training_state.get("error") or training_state.get("outcome") != "completed":
+                        training_state["outcome"] = "failed"
+                        if not training_state.get("error"):
+                            training_state["error"] = str(training_state.get("status"))
+                    training_state["is_training"] = False
 
         threading.Thread(target=_runner, daemon=True).start()
         return wrap_response(
             {
                 "message": "Training started",
+                "run_id": run_id,
+                "client_run_id": request.client_run_id,
                 "tensor_dir": request.tensor_dir,
                 "output_dir": request.lora_output_dir,
                 "config": training_state["config"],

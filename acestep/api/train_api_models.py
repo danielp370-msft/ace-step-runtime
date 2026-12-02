@@ -14,6 +14,7 @@ class StartTrainingRequest(BaseModel):
     """Request payload for starting LoRA training."""
 
     tensor_dir: str = Field(..., description="Directory with preprocessed tensors")
+    client_run_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     lora_rank: int = Field(default=64, ge=1, le=256, description="LoRA rank")
     lora_alpha: int = Field(default=128, ge=1, le=512, description="LoRA alpha")
     lora_dropout: float = Field(default=0.1, ge=0.0, le=1.0, description="LoRA dropout")
@@ -56,6 +57,12 @@ class ExportLoRARequest(BaseModel):
 
     export_path: str = Field(..., description="Export destination path")
     lora_output_dir: str = Field(..., description="Training output directory")
+
+
+class StopTrainingRequest(BaseModel):
+    """Optional compare-and-stop identity for job-scoped callers."""
+
+    expected_run_id: str = Field(min_length=1, max_length=128)
 
 
 @dataclass

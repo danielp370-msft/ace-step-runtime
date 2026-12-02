@@ -55,6 +55,13 @@ from acestep.training.lokr_utils import (
 )
 from acestep.training.data_module import PreprocessedDataModule
 from acestep.training.path_safety import safe_path
+from acestep.training.tensor_validation import validate_training_loss
+from acestep.training.precision import (
+    select_compute_dtype as _select_compute_dtype,
+    select_fabric_precision as _select_fabric_precision,
+    select_parameter_dtype,
+    use_fused_adamw,
+)
 
 
 # Turbo model shift=3.0 discrete timesteps (8 steps, same as inference)
@@ -77,26 +84,6 @@ def _normalize_device_type(device: Any) -> str:
     if isinstance(device, str):
         return device.split(":", 1)[0]
     return str(device)
-
-
-def _select_compute_dtype(device_type: str) -> torch.dtype:
-    """Pick the compute dtype for each accelerator."""
-    if device_type in ("cuda", "xpu"):
-        return torch.bfloat16
-    if device_type == "mps":
-        return torch.float16
-    return torch.float32
-
-
-def _select_fabric_precision(device_type: str) -> str:
-    """Pick Fabric precision plugin setting for each accelerator."""
-    if device_type in ("cuda", "xpu"):
-        return "bf16-mixed"
-    if device_type == "mps":
-        # Use AMP on MPS for better throughput. Trainable LoRA parameters are
-        # explicitly forced to fp32 before optimizer/Fabric setup.
-        return "16-mixed"
-    return "32-true"
 
 
 def _ensure_trainable_params_fp32(module: nn.Module) -> Tuple[int, int]:
@@ -530,6 +517,7 @@ class PreprocessedLoRAModule(nn.Module):
 
         # Convert loss to float32 for stable backward pass
         diffusion_loss = diffusion_loss.float()
+        validate_training_loss(diffusion_loss)
 
         if record_loss:
             self.training_losses.append(diffusion_loss.item())
@@ -688,6 +676,9 @@ class LoRATrainer:
                     data_module, training_state, resume_from
                 )
             else:
+                if (_select_compute_dtype(str(self.dit_handler.device).split(":")[0])
+                        == torch.float16 and str(self.dit_handler.device).startswith("cuda")):
+                    raise RuntimeError("CUDA FP16 training requires Lightning Fabric AMP scaling")
                 yield from self._train_basic(data_module, training_state)
 
         except Exception as e:
@@ -743,7 +734,7 @@ class LoRATrainer:
         # Keep decoder weights in a stable dtype before optimizer/Fabric setup.
         # MPS stays in fp32 weights for stability; computation still uses fp16
         # autocast inside training_step.
-        if device_type == "mps" or precision.endswith("-mixed"):
+        if select_parameter_dtype(device_type) == torch.float32:
             self.module.model.decoder = self.module.model.decoder.to(
                 dtype=torch.float32
             )
@@ -803,7 +794,7 @@ class LoRATrainer:
             logger.info("train_with_fabric using bitsandbytes 8-bit AdamW optimizer")
             optimizer = bnb.optim.AdamW8bit(trainable_params, **optimizer_kwargs)
         else:
-            if self.module.device.type == "cuda":
+            if use_fused_adamw(self.module.device.type):
                 optimizer_kwargs["fused"] = True
             optimizer = AdamW(trainable_params, **optimizer_kwargs)
 
@@ -968,7 +959,7 @@ class LoRATrainer:
                     nonfinite_grads, grad_tensors = _count_nonfinite_grads(
                         trainable_params
                     )
-                    if nonfinite_grads > 0:
+                    if nonfinite_grads > 0 and precision != "16-mixed":
                         optimizer.zero_grad(set_to_none=True)
                         yield (
                             global_step,
@@ -1027,7 +1018,7 @@ class LoRATrainer:
             # divisible by gradient_accumulation_steps.
             if accumulation_step > 0:
                 nonfinite_grads, grad_tensors = _count_nonfinite_grads(trainable_params)
-                if nonfinite_grads > 0:
+                if nonfinite_grads > 0 and precision != "16-mixed":
                     optimizer.zero_grad(set_to_none=True)
                     yield (
                         global_step,
@@ -1146,7 +1137,10 @@ class LoRATrainer:
 
         # Save final model
         final_path = os.path.join(self.training_config.output_dir, "final")
-        save_lora_weights(self.module.model, final_path)
+        if not save_lora_weights(self.module.model, final_path):
+            raise RuntimeError("No LoRA weights were saved; inspect adapter injection")
+        if training_state is not None:
+            training_state["outcome"] = "completed"
 
         final_loss = (
             self.module.training_losses[-1] if self.module.training_losses else 0.0
@@ -1305,7 +1299,10 @@ class LoRATrainer:
                 yield global_step, avg_epoch_loss, "💾 Checkpoint saved"
 
         final_path = os.path.join(self.training_config.output_dir, "final")
-        save_lora_weights(self.module.model, final_path)
+        if not save_lora_weights(self.module.model, final_path):
+            raise RuntimeError("No LoRA weights were saved; inspect adapter injection")
+        if training_state is not None:
+            training_state["outcome"] = "completed"
         final_loss = (
             self.module.training_losses[-1] if self.module.training_losses else 0.0
         )
@@ -1610,7 +1607,7 @@ class LoKRTrainer:
                 "relying on AMP/GradScaler handling."
             )
 
-        if device_type == "mps" or precision.endswith("-mixed"):
+        if select_parameter_dtype(device_type) == torch.float32:
             self.module.model.decoder = self.module.model.decoder.to(
                 dtype=torch.float32
             )
@@ -1663,7 +1660,7 @@ class LoKRTrainer:
             "lr": self.training_config.learning_rate,
             "weight_decay": self.training_config.weight_decay,
         }
-        if self.module.device.type == "cuda":
+        if use_fused_adamw(self.module.device.type):
             optimizer_kwargs["fused"] = True
         optimizer = AdamW(trainable_params, **optimizer_kwargs)
 

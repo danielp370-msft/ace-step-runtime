@@ -13,7 +13,11 @@ from loguru import logger
 from acestep.api.train_api_dataset_service import register_training_dataset_routes
 from acestep.api.train_api_lokr_start_route import register_lokr_training_start_route
 from acestep.api.train_api_lora_start_route import register_lora_training_start_route
-from acestep.api.train_api_models import ExportLoRARequest, initialize_training_state
+from acestep.api.train_api_models import (
+    ExportLoRARequest,
+    StopTrainingRequest,
+    initialize_training_state,
+)
 
 
 def register_training_api_routes(
@@ -50,11 +54,24 @@ def register_training_api_routes(
     )
 
     @app.post("/v1/training/stop")
-    async def stop_training(_: None = Depends(verify_api_key)):
+    async def stop_training(
+        request: Optional[StopTrainingRequest] = None,
+        _: None = Depends(verify_api_key),
+    ):
         """Stop the current training process."""
 
         initialize_training_state(app)
         training_state = app.state.training_state
+        if request is not None:
+            if training_state.get("run_id") != request.expected_run_id:
+                raise HTTPException(status_code=409, detail="Run changed; observe before stopping")
+            if training_state.get("is_training"):
+                training_state["should_stop"] = True
+            return wrap_response({
+                "run_id": training_state["run_id"],
+                "is_training": training_state.get("is_training", False),
+                "should_stop": training_state.get("should_stop", False),
+            })
         if training_state.get("is_training", False):
             training_state["should_stop"] = True
         try:
@@ -87,6 +104,10 @@ def register_training_api_routes(
         initialize_training_state(app)
         ts = app.state.training_state
         payload: Dict[str, Any] = {
+            "job_contract_version": 1,
+            "run_id": ts.get("run_id"),
+            "client_run_id": ts.get("client_run_id"),
+            "outcome": ts.get("outcome"),
             "is_training": ts.get("is_training", False),
             "should_stop": ts.get("should_stop", False),
             "current_step": ts.get("current_step", 0),

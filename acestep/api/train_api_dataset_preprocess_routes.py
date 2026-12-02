@@ -83,7 +83,7 @@ def register_training_dataset_preprocess_routes(
         if handler is None or handler.model is None:
             raise HTTPException(status_code=500, detail="Model not initialized")
 
-        task_id = str(uuid4())
+        task_id = request.task_id or str(uuid4())
 
         labeled_samples = [sample for sample in builder.samples if sample.labeled]
         total = len(labeled_samples)
@@ -98,6 +98,8 @@ def register_training_dataset_preprocess_routes(
             )
 
         with train_api_models._preprocess_lock:
+            if task_id in train_api_models._preprocess_tasks:
+                raise HTTPException(status_code=409, detail="Task ID already exists; observe it")
             train_api_models._preprocess_tasks[task_id] = train_api_models.PreprocessTask(
                 task_id=task_id,
                 status="running",
@@ -133,6 +135,8 @@ def register_training_dataset_preprocess_routes(
                     skip_existing=request.skip_existing,
                     progress_callback=progress_callback,
                 )
+                if not output_paths or not status.startswith("\u2705"):
+                    raise RuntimeError(status)
 
                 if mgr.llm_unloaded:
                     status += "\nℹ️ LLM was temporarily unloaded during preprocessing and restored afterward."
@@ -144,7 +148,7 @@ def register_training_dataset_preprocess_routes(
                 with train_api_models._preprocess_lock:
                     task = train_api_models._preprocess_tasks.get(task_id)
                     if task:
-                        task.status = "completed"
+                        task.status = "finalizing"
                         task.progress = status
                         task.current = task.total
                         task.result = {
@@ -160,7 +164,19 @@ def register_training_dataset_preprocess_routes(
                         task.error = str(exc)
                         task.progress = f"Failed: {exc}"
             finally:
-                mgr.restore()
+                try:
+                    mgr.restore()
+                except Exception as exc:
+                    with train_api_models._preprocess_lock:
+                        task = train_api_models._preprocess_tasks.get(task_id)
+                        if task:
+                            task.status = "failed"
+                            task.error = f"Component restoration failed: {exc}"
+                else:
+                    with train_api_models._preprocess_lock:
+                        task = train_api_models._preprocess_tasks.get(task_id)
+                        if task and task.status == "finalizing":
+                            task.status = "completed"
 
         import threading
 

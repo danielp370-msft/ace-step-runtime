@@ -115,6 +115,41 @@ class TrainingApiServiceHttpTests(unittest.TestCase):
         self.assertEqual("No training in progress", payload["data"]["message"])
         self.assertEqual(1, calls["stop_tensorboard"])
 
+    def test_scoped_stop_cannot_stop_a_different_run(self):
+        """A stale observer must not stop a replacement training run."""
+        client, calls, app = self._build_client()
+        app.state.training_state = {"run_id": "new-run", "is_training": True}
+        response = client.post(
+            "/v1/training/stop",
+            json={"expected_run_id": "old-run"},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(409, response.status_code)
+        self.assertFalse(app.state.training_state["should_stop"])
+        self.assertEqual(0, calls["stop_tensorboard"])
+
+    def test_scoped_stop_preserves_progress_until_the_worker_finishes(self):
+        """Stop is a request, not completion or permission to unload."""
+        client, _calls, app = self._build_client()
+        app.state.training_state = {
+            "run_id": "run-1", "client_run_id": "job-1", "is_training": True,
+            "current_step": 17, "training_log": "retained",
+        }
+        response = client.post(
+            "/v1/training/stop",
+            json={"expected_run_id": "run-1"},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(response.json()["data"]["is_training"])
+        self.assertTrue(app.state.training_state["should_stop"])
+        self.assertEqual(17, app.state.training_state["current_step"])
+        status = client.get(
+            "/v1/training/status", headers={"Authorization": "Bearer test-token"}
+        ).json()["data"]
+        self.assertEqual("job-1", status["client_run_id"])
+        self.assertEqual("run-1", status["run_id"])
+
     def test_load_tensor_info_returns_400_for_missing_dir(self):
         """POST /v1/training/load_tensor_info should return HTTP 400 for missing directory."""
 

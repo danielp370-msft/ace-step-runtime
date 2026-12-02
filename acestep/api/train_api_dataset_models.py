@@ -96,6 +96,7 @@ class PreprocessDatasetRequest(BaseModel):
     """Request payload for dataset tensor preprocessing."""
 
     output_dir: str = Field(..., description="Output directory for preprocessed tensors")
+    task_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     skip_existing: bool = Field(default=False, description="Skip tensors that already exist (by sample id filename)")
 
 
