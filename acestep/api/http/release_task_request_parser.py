@@ -8,6 +8,7 @@ import urllib.parse
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 
 from acestep.api.http.release_task_request_builder import build_generate_music_request
 
@@ -75,15 +76,22 @@ async def parse_release_task_request(
     def _build(parser: Any, **overrides: Any) -> Any:
         """Build request model from parsed values and explicit overrides."""
 
-        return build_generate_music_request(
-            parser=parser,
-            request_model_cls=request_model_cls,
-            default_dit_instruction=default_dit_instruction,
-            lm_default_temperature=lm_default_temperature,
-            lm_default_cfg_scale=lm_default_cfg_scale,
-            lm_default_top_p=lm_default_top_p,
-            **overrides,
-        )
+        try:
+            return build_generate_music_request(
+                parser=parser,
+                request_model_cls=request_model_cls,
+                default_dit_instruction=default_dit_instruction,
+                lm_default_temperature=lm_default_temperature,
+                lm_default_cfg_scale=lm_default_cfg_scale,
+                lm_default_top_p=lm_default_top_p,
+                **overrides,
+            )
+        except ValidationError as exc:
+            detail = [
+                {"loc": ["body", *error["loc"]], "msg": error["msg"], "type": error["type"]}
+                for error in exc.errors()
+            ]
+            raise HTTPException(status_code=422, detail=detail) from exc
 
     if content_type.startswith("application/json") or content_type.endswith("+json"):
         try:

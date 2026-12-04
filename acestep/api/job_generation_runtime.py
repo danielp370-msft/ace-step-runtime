@@ -17,6 +17,7 @@ def run_generation_with_optional_sequential_cover_mode(
     temp_audio_dir: str,
     generate_music_fn: Callable[..., Any],
     progress_cb: Callable[[float, str], None],
+    model_name: str | None = None,
     log_fn: Callable[[str], None] = print,
 ) -> Any:
     """Run music generation and aggregate outputs across sequential MPS cover slices.
@@ -74,6 +75,7 @@ def run_generation_with_optional_sequential_cover_mode(
 
     aggregated_result = None
     all_audios = []
+    all_archives = []
     for run_idx in range(sequential_runs):
         if sequential_runs > 1:
             log_fn(f"[API Server] Job {job_id}: Sequential cover run {run_idx + 1}/{sequential_runs}")
@@ -94,6 +96,9 @@ def run_generation_with_optional_sequential_cover_mode(
         )
         if not result.success:
             raise RuntimeError(f"Music generation failed: {result.error or result.status_message}")
+        if getattr(req, "retain_latents", False):
+            from acestep.api.latent_capture import capture_latents
+            all_archives.extend(capture_latents(result, dit_handler, req, model_name))
         if aggregated_result is None:
             aggregated_result = result
         all_audios.extend(result.audios)
@@ -101,6 +106,8 @@ def run_generation_with_optional_sequential_cover_mode(
     if aggregated_result is None:
         raise RuntimeError("Music generation failed: no results")
     aggregated_result.audios = all_audios
+    if all_archives:
+        aggregated_result.extra_outputs["latent_archives"] = all_archives
     if not aggregated_result.success:
         raise RuntimeError(
             f"Music generation failed: {aggregated_result.error or aggregated_result.status_message}"

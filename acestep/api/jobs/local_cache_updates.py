@@ -95,6 +95,12 @@ def update_local_cache(
                     }
                     for path in audio_paths
                 ]
+                for index, item in enumerate(result_data):
+                    archives = result.get("latent_archives", [])
+                    if index < len(archives):
+                        item["latent_archive"] = archives[index]
+                    if "latent_decode" in result:
+                        item["latent_decode"] = result["latent_decode"]
             else:
                 result_data = [{
                     "file": "",

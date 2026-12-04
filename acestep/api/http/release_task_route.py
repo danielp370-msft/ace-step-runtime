@@ -63,6 +63,32 @@ def register_release_task_route(
             lm_default_top_p=lm_default_top_p,
         )
 
+        if getattr(req, "retain_latents", False) or req.task_type == "decode_latents":
+            from acestep.latent_archive import archive_root, read_archive
+            try:
+                if req.task_type == "decode_latents":
+                    if (
+                        int(os.getenv("ACESTEP_API_WORKERS", "1")) > 1
+                        or int(os.getenv("ACESTEP_QUEUE_WORKERS", "1")) > 1
+                        or len(getattr(app.state, "worker_tasks", [])) > 1
+                    ):
+                        raise ValueError(
+                            "LATENT_DECODE_CONCURRENCY: decode mutates the shared handler; "
+                            "set ACESTEP_API_WORKERS=1 and ACESTEP_QUEUE_WORKERS=1"
+                        )
+                archive_root()
+                if req.task_type == "decode_latents":
+                    await asyncio.to_thread(
+                        read_archive, req.latent_archive_id, req.latent_sha256
+                    )
+            except (ValueError, OSError) as exc:
+                for temp_path in temp_files:
+                    try:
+                        os.remove(temp_path)
+                    except OSError:
+                        pass
+                raise HTTPException(400, detail=str(exc)) from exc
+
         record = store.create()
         queue_ref: asyncio.Queue = app.state.job_queue
         if queue_ref.full():

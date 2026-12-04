@@ -28,8 +28,73 @@ This service provides an HTTP-based asynchronous music generation API.
 - [Health Check](#11-health-check)
 - [Environment Variables](#12-environment-variables)
 - [Training API](#training-api)
+- [Optional latent archives](#optional-latent-archives)
 
 ---
+
+## Optional latent archives
+
+Set `ACESTEP_LATENT_ARCHIVE_DIR` to an absolute, owned mode-0700 directory on
+persistent storage to enable this opt-in feature. It is disabled by default.
+All archive routes use the same API authentication as other `/v1` routes.
+
+- `GET /v1/latent_archives` reports enablement and the supported decode controls.
+- Add `retain_latents:true` to `/release_task` for normal text/cover generation.
+  Successful query outputs then include one `latent_archive` per audio. The
+  tensor is preserved even in save-memory mode; bulky debug tensors remain omitted.
+- `GET /v1/latent_archives/{archive_id}` returns a verified manifest, bundle
+  SHA-256/size and download path.
+- `GET /v1/latent_archives/{archive_id}/bundle` exports a portable ZIP containing
+  exactly `manifest.json` and `latents.safetensors`, never a pickle.
+
+Re-decode through the existing queue:
+
+```json
+{
+  "task_type": "decode_latents",
+  "model": "<explicit compatible model>",
+  "latent_archive_id": "<archive_id>",
+  "latent_sha256": "<sha256 of latents.safetensors>",
+  "audio_format": "wav32",
+  "decode_mode": "tiled",
+  "decode_device": "cpu",
+  "decode_precision": "float32",
+  "decode_chunk_size": 512,
+  "decode_overlap": 96
+}
+```
+
+`decode_mode` is `tiled` or `full`; device is `cpu` or `current`; precision is
+`native` or `float32`. Chunk size must exceed twice overlap. Explicit tiling
+does not silently switch context or fall back on OOM; MPS tiling requires
+choosing CPU instead. Full decode can consume substantial memory.
+Decode-only jobs require `ACESTEP_API_WORKERS=1` and `ACESTEP_QUEUE_WORKERS=1`
+(both defaults) because decoding temporarily mutates the shared handler.
+Invalid latent controls return actionable HTTP 422 errors rather than falling
+back to defaults; decimal integer strings are accepted for form submissions.
+The VAE must have uniform floating-point parameter/buffer types. Native float64
+cannot be temporarily reduced to float32 because restoring it would lose weight precision.
+No LM/diffusion inference or sampler-adapter mutation is performed. The ordinary
+model loader can still load the DiT alongside the VAE. Weights/config,
+selected VAE implementation and PyTorch/Diffusers versions must match the archive.
+Decoded results preserve the original frame count/sample rate and include
+`latent_decode` provenance. Output is always float32 WAV.
+
+To restore a verified exported ZIP on a replacement runtime:
+
+```sh
+export ACESTEP_LATENT_ARCHIVE_DIR=/absolute/persistent/latent-archives
+python -m acestep.latent_archive_restore saved.zip --sha256 BUNDLE_SHA256
+```
+
+Restoration preserves identity, rehashes the staged ZIP, accepts identical
+concurrent restores as idempotent, and refuses conflicts.
+An archive is committed only after successful waveform generation/saving; this is
+not recovery from a crash during the original decode. Spliced repaint and
+analysis-only jobs cannot request capture. Previously generated WAV/MP3 files do
+not recover original latents. Re-decoding is an output experiment, not a guarantee
+of a better voice. Copy archives into the caller's durable storage before
+destroying a worker; local persistent files do not establish hive replication.
 
 ## 1. Authentication
 

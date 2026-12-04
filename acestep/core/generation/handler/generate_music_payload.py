@@ -1,5 +1,6 @@
 """Success payload builders for ``generate_music`` orchestration."""
 
+import os
 from typing import Any, Dict
 
 from acestep.gpu_config import get_global_gpu_config
@@ -61,6 +62,8 @@ class GenerateMusicPayloadMixin:
                 "retake_seed_value": retake_seed_value_for_ui,
                 "retake_variance": retake_variance,
             }
+            if os.environ.get("ACESTEP_LATENT_ARCHIVE_DIR"):
+                extra_outputs["pred_latents"] = pred_latents_cpu
         else:
             src_latents = outputs.get("src_latents")
             target_latents_input = outputs.get("target_latents_input")

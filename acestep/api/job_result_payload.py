@@ -111,6 +111,8 @@ def build_generation_success_response(
     )
 
     return {
+        **({"latent_archives": result.extra_outputs["latent_archives"]}
+           if "latent_archives" in result.extra_outputs else {}),
         "first_audio_path": path_to_audio_url(first_audio) if first_audio else None,
         "second_audio_path": path_to_audio_url(second_audio) if second_audio else None,
         "audio_paths": [path_to_audio_url(path) for path in audio_paths],

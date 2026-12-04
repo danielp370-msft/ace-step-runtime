@@ -129,14 +129,14 @@ class RequestParser:
                 return self._parse_json(raw_value)
         return {}
 
-    def get(self, name: str, default: Any = None):
-        """Get parameter by canonical name from all known request sources."""
+    def get(self, name: str, default: Any = None, *, preserve_none: bool = False):
+        """Get a parameter, optionally preserving explicit nulls for strict validation."""
 
         aliases = PARAM_ALIASES.get(name, [name])
         for source in (self._raw, self._param_obj, self._metas):
             for alias in aliases:
                 value = source.get(alias)
-                if value is not None:
+                if value is not None or (preserve_none and alias in source):
                     return value
         return default
 

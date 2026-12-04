@@ -19,10 +19,10 @@ class _FakeParser:
 
         self._values = values
 
-    def get(self, key: str):
+    def get(self, key: str, default=None, *, preserve_none=False):
         """Return raw value for ``key`` from parser payload."""
 
-        return self._values.get(key)
+        return self._values.get(key, default)
 
     def str(self, key: str, default: str = "") -> str:
         """Return string value for ``key`` with default fallback."""
@@ -69,7 +69,10 @@ class _FakeStore:
 class ReleaseTaskRouteHttpTests(unittest.TestCase):
     """Integration tests covering real HTTP calls for `/release_task`."""
 
-    def _build_client(self, queue_maxsize: int = 8) -> TestClient:
+    def _build_client(
+        self, queue_maxsize: int = 8, *, request_model_cls=None,
+        request_parser_cls=_FakeParser, save_upload_to_temp=None, upload_file_type=None,
+    ) -> TestClient:
         """Build app and register release-task route with deterministic fakes."""
 
         app = FastAPI()
@@ -105,11 +108,11 @@ class ReleaseTaskRouteHttpTests(unittest.TestCase):
             verify_token_from_request=_verify_token_from_request,
             wrap_response=_wrap_response,
             store=store,
-            request_parser_cls=_FakeParser,
-            request_model_cls=lambda **kwargs: SimpleNamespace(**kwargs),
+            request_parser_cls=request_parser_cls,
+            request_model_cls=request_model_cls or (lambda **kwargs: SimpleNamespace(**kwargs)),
             validate_audio_path=lambda path: path,
-            save_upload_to_temp=lambda *_args, **_kwargs: "",
-            upload_file_type=type("Upload", (), {}),
+            save_upload_to_temp=save_upload_to_temp or (lambda *_args, **_kwargs: ""),
+            upload_file_type=upload_file_type or type("Upload", (), {}),
             default_dit_instruction="default-instruction",
             lm_default_temperature=0.85,
             lm_default_cfg_scale=2.5,

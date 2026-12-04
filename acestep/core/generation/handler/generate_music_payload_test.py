@@ -6,10 +6,12 @@ fixtures.
 """
 
 import importlib.util
+import os
 import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
@@ -65,6 +67,23 @@ class _Host(GenerateMusicPayloadMixin):
 
 class GenerateMusicPayloadMixinTests(unittest.TestCase):
     """Verify payload builder output structure and tensor routing."""
+
+    def test_save_memory_keeps_only_required_tensor_when_archive_profile_enabled(self):
+        """Latent retention must work without restoring multi-GB debug tensors."""
+        for enabled in (False, True):
+            latents = torch.ones(1, 4, 64)
+            with patch.object(
+                GENERATE_MUSIC_PAYLOAD_MODULE, "get_global_gpu_config",
+                return_value=types.SimpleNamespace(save_memory_mode=True)
+            ), patch.dict(os.environ, {"ACESTEP_LATENT_ARCHIVE_DIR": "/private" if enabled else ""}):
+                result = _Host()._build_generate_music_success_payload(
+                    outputs={"src_latents": torch.ones(1, 4, 64)},
+                    pred_wavs=torch.ones(1, 2, 8), pred_latents_cpu=latents,
+                    time_costs={}, seed_value_for_ui=3, actual_batch_size=1, progress=None)
+            self.assertEqual("pred_latents" in result["extra_outputs"], enabled)
+            self.assertNotIn("src_latents", result["extra_outputs"])
+            if enabled:
+                self.assertIs(result["extra_outputs"]["pred_latents"], latents)
 
     def test_build_success_payload_contains_audio_and_extra_outputs(self):
         """It assembles audios and extra_outputs with CPU tensors and metadata."""

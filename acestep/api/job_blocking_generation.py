@@ -78,6 +78,13 @@ def run_blocking_generate(
         dict[str, Any]: Final success payload for job completion.
     """
 
+    if getattr(req, "task_type", None) == "decode_latents":
+        from acestep.api.latent_decode import decode_archive
+        return decode_archive(
+            selected_handler, req, app_state.temp_audio_dir,
+            selected_model_name, path_to_audio_url_fn,
+        )
+
     def _ensure_llm_ready() -> None:
         ensure_llm_ready_for_request(
             app_state=app_state,
@@ -181,6 +188,7 @@ def run_blocking_generate(
         temp_audio_dir=app_state.temp_audio_dir,
         generate_music_fn=generate_music_fn,
         progress_cb=_progress_cb,
+        model_name=selected_model_name,
         log_fn=log_fn,
     )
 

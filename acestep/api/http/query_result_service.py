@@ -130,6 +130,18 @@ def _build_store_result_payload(
             "error": record.error if record.error else None,
         }]
 
+    if record.result and record.status == "succeeded" and (
+        "latent_archives" in record.result or "latent_decode" in record.result
+    ):
+        for index, item in enumerate(result_data):
+            for key in ("dit_model", "lm_model", "generation_info", "seed_value"):
+                if key in record.result:
+                    item[key] = record.result[key]
+            archives = record.result.get("latent_archives", [])
+            if index < len(archives):
+                item["latent_archive"] = archives[index]
+            if "latent_decode" in record.result:
+                item["latent_decode"] = record.result["latent_decode"]
     current_log = get_log_last_message() if status_int == 0 else record.progress_text
     return {
         "task_id": task_id,

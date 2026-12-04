@@ -14,10 +14,10 @@ class _FakeParser:
 
         self._values = values
 
-    def get(self, key: str):
+    def get(self, key: str, default=None, *, preserve_none=False):
         """Return raw value for ``key`` from parser payload."""
 
-        return self._values.get(key)
+        return self._values.get(key, default)
 
     def str(self, key: str, default: str = "") -> str:
         """Return string value for ``key`` with default fallback."""
@@ -48,6 +48,20 @@ class _FakeParser:
 
 class ReleaseTaskRequestBuilderTests(unittest.TestCase):
     """Behavior tests for request-building helper used by `/release_task`."""
+
+    def test_build_request_forwards_latent_controls(self):
+        """The typed HTTP request retains archive identity and decode context."""
+        values = {
+            "task_type": "decode_latents", "model": "fixture",
+            "latent_archive_id": "latent_" + "a" * 32, "latent_sha256": "b" * 64,
+            "decode_mode": "tiled", "decode_chunk_size": 512, "decode_overlap": 96,
+        }
+        from acestep.api.http.release_task_models import GenerateMusicRequest
+        request = build_generate_music_request(
+            _FakeParser(values), GenerateMusicRequest, "instruction", .85, 2.5, .9)
+        self.assertEqual(request.latent_archive_id, values["latent_archive_id"])
+        self.assertEqual(request.decode_chunk_size, 512)
+        self.assertEqual(request.decode_overlap, 96)
 
     def test_build_request_converts_track_classes_string_to_list(self):
         """Builder should normalize single-string track class to one-item list."""

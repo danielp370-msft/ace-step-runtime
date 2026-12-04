@@ -11,6 +11,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from acestep.api.http.audio_route import register_audio_route
 from acestep.api.http.lora_routes import register_lora_routes
+from acestep.api.http.latent_routes import register_latent_routes
 from acestep.api.http.model_service_routes import register_model_service_routes
 from acestep.api.http.query_result_route import register_query_result_route
 from acestep.api.http.reinitialize_route import register_reinitialize_route
@@ -100,6 +101,7 @@ def configure_api_routes(
     )
 
     register_lora_routes(app=app, verify_api_key=verify_api_key, wrap_response=wrap_response)
+    register_latent_routes(app, verify_api_key, wrap_response)
 
     register_reinitialize_route(
         app=app,

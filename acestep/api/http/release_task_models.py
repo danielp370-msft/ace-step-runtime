@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from acestep.constants import DEFAULT_DIT_INSTRUCTION
 
@@ -117,6 +118,41 @@ class GenerateMusicRequest(BaseModel):
         description="Output audio format. Supported formats: 'flac', 'mp3', 'opus', 'aac', 'wav', 'wav32'. Default: 'mp3'",
     )
     use_tiled_decode: bool = True
+    retain_latents: bool = False
+    latent_archive_id: Optional[str] = Field(default=None, pattern=r"^latent_[0-9a-f]{32}$")
+    latent_sha256: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    decode_mode: Literal["tiled", "full"] = "tiled"
+    decode_device: Literal["cpu", "current"] = "cpu"
+    decode_precision: Literal["native", "float32"] = "float32"
+    decode_chunk_size: int = Field(default=256, ge=8, le=4096, strict=True)
+    decode_overlap: int = Field(default=64, ge=0, le=512, strict=True)
+
+    @field_validator("decode_chunk_size", "decode_overlap", mode="before")
+    @classmethod
+    def parse_decode_integer(cls, value: object) -> object:
+        """Accept decimal form integers without truncating floats or accepting booleans."""
+        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+            return int(value)
+        return value
+
+    @model_validator(mode="after")
+    def validate_latent_decode(self):
+        """Require a pinned archive and valid context for decode-only jobs."""
+        if self.retain_latents and (
+            self.task_type not in {"text2music", "cover", "cover-nofsq"}
+            or self.analysis_only or self.full_analysis_only or self.extract_codes_only
+        ):
+            raise ValueError("Latent capture requires a non-spliced music generation task")
+        if self.task_type == "decode_latents":
+            if not self.latent_archive_id or not self.latent_sha256 or not self.model:
+                raise ValueError("Decode requires latent_archive_id, latent_sha256 and model")
+            if self.batch_size not in (None, 1):
+                raise ValueError("Decode accepts exactly one archive per job")
+            if self.decode_mode == "tiled" and self.decode_chunk_size <= 2 * self.decode_overlap:
+                raise ValueError("decode_chunk_size must exceed twice decode_overlap")
+        elif self.latent_archive_id is not None or self.latent_sha256 is not None:
+            raise ValueError("Latent archive fields require task_type=decode_latents")
+        return self
 
     # 5Hz LM (server-side): used for metadata completion and (when thinking=True) codes generation.
     lm_model_path: Optional[str] = None  # e.g. "acestep-5Hz-lm-0.6B"

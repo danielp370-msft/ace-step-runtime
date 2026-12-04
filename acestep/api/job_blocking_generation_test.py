@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,21 @@ from acestep.api.job_blocking_generation import run_blocking_generate
 
 class JobBlockingGenerationTests(unittest.TestCase):
     """Behavior tests for blocking generation orchestration decomposition."""
+
+    def test_decode_job_short_circuits_language_model_and_sampler(self):
+        """Decode must not accidentally initialize or rerun musical generation."""
+        arguments = {
+            name: MagicMock(name=name)
+            for name in inspect.signature(run_blocking_generate).parameters
+        }
+        arguments["req"] = SimpleNamespace(task_type="decode_latents")
+        arguments["app_state"] = SimpleNamespace(temp_audio_dir="output")
+        with patch("acestep.api.latent_decode.decode_archive", return_value={"decoded": True}), \
+                patch("acestep.api.job_blocking_generation.prepare_llm_generation_inputs") as lm:
+            self.assertEqual(run_blocking_generate(**arguments), {"decoded": True})
+        lm.assert_not_called()
+        arguments["generate_music_fn"].assert_not_called()
+        arguments["create_sample_fn"].assert_not_called()
 
     def _base_req(self) -> SimpleNamespace:
         return SimpleNamespace(inference_steps=25)
@@ -25,6 +41,7 @@ class JobBlockingGenerationTests(unittest.TestCase):
         selected_handler = SimpleNamespace(device="cuda")
         prepared = SimpleNamespace(
             caption="cap",
+            global_caption="",
             lyrics="lyr",
             bpm=120,
             key_scale="C major",
@@ -105,6 +122,7 @@ class JobBlockingGenerationTests(unittest.TestCase):
         selected_handler = SimpleNamespace(device="cuda")
         prepared = SimpleNamespace(
             caption="cap",
+            global_caption="",
             lyrics="lyr",
             bpm=None,
             key_scale="",
